@@ -36,6 +36,15 @@ public sealed class WireViewPro2 : Hardware, IPowerMonitor
     /// </summary>
     private static readonly TimeSpan FanRampupTime = TimeSpan.FromSeconds(3.5);
 
+    /// <summary>
+    /// Lowest average wire current (A) at which the current imbalance is calculated.
+    /// Used when the device does not report a minimum load for its imbalance fault.
+    /// </summary>
+    private const double MinImbalanceLoad = 1.0;
+
+    private FaultFlags _activeFaults;
+    private ushort _previousFaultStatus;
+
     private double _lastFanSpeedRpm;
     private DateTime _lastFanUpdateTime = DateTime.MinValue;
 
@@ -142,6 +151,8 @@ public sealed class WireViewPro2 : Hardware, IPowerMonitor
 
         if (deviceData != null)
         {
+            UpdateActiveFaults(deviceData.FaultStatus);
+
             _sensors.ForEach(wvps => wvps.Update(deviceData));
         }
     }
@@ -351,6 +362,13 @@ public sealed class WireViewPro2 : Hardware, IPowerMonitor
         //Power
         AddSensor("Total Power", 30, SensorType.Power, dd => (float)dd.SumPowerW);
 
+        //Current distribution across the six 12V wires
+        AddSensor("Current Imbalance", 60, SensorType.Level, CalculateCurrentImbalance);
+
+        //Faults detected by the device, 1 while active
+        AddSensor("Current Imbalance Fault", 70, SensorType.Factor, _ => IsFaultActive(FaultFlags.CurrentImbalance));
+        AddSensor("Wire Over-Current Fault", 71, SensorType.Factor, _ => IsFaultActive(FaultFlags.WireOverCurrent));
+
         //Fan
         var fan = AddSensor("Fan", 40, SensorType.Fan, CalculateFanSpeed);
         var ctrl = new Control(fan, _settings, 0, 100);
@@ -373,6 +391,45 @@ public sealed class WireViewPro2 : Hardware, IPowerMonitor
         ActivateSensor(sensor);
 
         return sensor;
+    }
+
+    /// <summary>
+    /// The serial protocol has no framing or checksum, so a desynchronized read can contain spurious fault bits.<br/>
+    /// A fault is only reported once it has been set in two consecutive reads.
+    /// </summary>
+    private void UpdateActiveFaults(ushort faultStatus)
+    {
+        _activeFaults = (FaultFlags)(faultStatus & _previousFaultStatus);
+        _previousFaultStatus = faultStatus;
+    }
+
+    private float IsFaultActive(FaultFlags fault)
+    {
+        return (_activeFaults & fault) != 0 ? 1 : 0;
+    }
+
+    /// <summary>
+    /// Largest deviation of a single wire from the average wire current, in percent of the average.<br/>
+    /// Reported as 0 below the minimum load configured for the imbalance fault of the device, where small currents make the ratio meaningless.
+    /// </summary>
+    private float CalculateCurrentImbalance(DeviceData dd)
+    {
+        double averageCurrent = dd.SumCurrentA / dd.PinCurrent.Length;
+        double minLoad = dd.Config.CurrentImbalanceFaultMinLoad > 0 ? dd.Config.CurrentImbalanceFaultMinLoad : MinImbalanceLoad;
+
+        if (averageCurrent < minLoad)
+        {
+            return 0;
+        }
+
+        double maxDeviation = 0;
+
+        foreach (double current in dd.PinCurrent)
+        {
+            maxDeviation = Math.Max(maxDeviation, Math.Abs(current - averageCurrent));
+        }
+
+        return (float)(maxDeviation / averageCurrent * 100.0);
     }
 
     private double FromTemp(short temp)

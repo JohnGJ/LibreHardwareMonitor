@@ -4,6 +4,8 @@
 // Partial Copyright (C) Michael Möller <mmoeller@openhardwaremonitor.org> and Contributors.
 // All Rights Reserved.
 
+using System;
+
 namespace LibreHardwareMonitor.Interop.PowerMonitor;
 
 public enum UsbCmd : byte
@@ -35,6 +37,21 @@ public enum SensorTs
     SENSOR_TS_OUT,
     SENSOR_TS3,
     SENSOR_TS4,
+}
+
+/// <summary>
+/// Bits of the fault status and fault log reported by the device.
+/// </summary>
+[Flags]
+public enum FaultFlags : ushort
+{
+    None = 0,
+    ChipOverTemperature = 1 << 0,
+    SensorOverTemperature = 1 << 1,
+    OverCurrent = 1 << 2,
+    WireOverCurrent = 1 << 3,
+    OverPower = 1 << 4,
+    CurrentImbalance = 1 << 5
 }
 
 public enum HpwrCapability : byte
